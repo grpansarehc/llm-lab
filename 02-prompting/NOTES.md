@@ -1,6 +1,6 @@
 # Topic 2 - Prompt engineering: notes
 
-Run (PowerShell needs both -D args quoted): `mvn -q compile exec:java "-Dtopic=lab.t2.Prompting" "-Dexec.args=N"` (N = 1-4).
+Run (PowerShell needs both -D args quoted): `mvn -q compile exec:java "-Dtopic=lab.t2.Prompting" "-Dexec.args=N"` (N = 1-7).
 Code: `src/main/java/lab/t2/Prompting.java`. Model: `claude-opus-5-5` ($4 in / $20 out per 1M tokens), `max_tokens=2000`.
 Outputs below are copied exactly from the console run (2026-11-30 / 2026-12-01).
 
@@ -255,6 +255,240 @@ I don't know - not in the policy.
 
 ---
 
+## Experiment 5 - Reasoning before the answer
+
+Goal: on a multi-step calculation, does letting the model reason first change the answer or cost?
+
+### First attempt (refused) - asking for reasoning in the prompt
+
+The first version had two mistakes, both kept here because they teach something:
+- The dates were wrong: 28 Nov 2026 is a Saturday, not a Friday. The model noticed.
+- Version B asked for reasoning inside `<thinking>` tags. The API refused it.
+
+User message (both versions):
+```
+A P3 ticket was opened on Friday 28 Nov 2026 at 16:30.
+SLA: resolve within 5 business days. Business hours are Mon-Fri 09:00-18:00.
+Monday 1 Dec 2026 is a company holiday. The clock only runs in business hours.
+When is the resolution deadline (day, date, time)?
+```
+System A: `Reply with only the deadline, nothing else.`
+System B:
+```
+Work it out step by step inside <thinking> tags, counting business hours day by day.
+Then give only the deadline inside <answer> tags.
+```
+Output:
+```
+> [answer only]
+**Monday 8 Dec 2025, 16:30** *(the dates and weekdays you gave match 2025, not 2026. If you really mean 2026, 28 Nov
+is a Saturday and 1 Dec is a Tuesday, and the deadline would be Monday 7 Dec 2026, 18:00.)*
+  [deadline] in=140 out=848 cost=$0.01752
+  (refused: RefusalStopDetails{category=reasoning_extraction, explanation=This request was blocked as it seems to
+violate Anthropic's Terms of Service restrictions on reverse engineering or duplicating model outputs. ...})
+
+> [step by step]
+
+  [deadline] in=169 out=0 cost=$0.00068
+```
+
+### Second run - dates fixed, B uses the API's adaptive thinking
+
+User message (both versions):
+```
+A P3 ticket was opened on Friday 27 Nov 2026 at 16:30.
+SLA: resolve within 5 business days. Business hours are Mon-Fri 09:00-18:00.
+Monday 30 Nov 2026 is a company holiday. The clock only runs in business hours.
+When is the resolution deadline (day, date, time)?
+```
+System (both): `Reply with only the deadline, nothing else.`
+B also sets `.thinking(ThinkingConfigAdaptive.builder().display(Display.SUMMARIZED).build())`, `max_tokens=4000`.
+
+Output:
+```
+> [answer only]
+Monday, 7 December 2026, 16:30
+  [deadline] in=140 out=322 cost=$0.00700
+
+> [thinking summary]
+I'm weighing whether five business days means 45 business hours or the same time on the fifth business day. Counting
+from a Friday 16:30 opening, the fifth business day lands on Monday 7 December at 16:30, and using hours, about 43.5
+hours remain after Friday, which Tuesday through Friday covers with roughly 7.5 hours left over, pointing to Monday
+morning.
+
+The 7.5 hours left over lines up with 16:30 on Monday, and the check confirms 27 November 2026 is a Friday.
+
+> [answer with thinking]
+Monday, 7 December 2026, 16:30
+  [deadline] in=140 out=263 cost=$0.00582
+```
+
+Hand check: Fri 16:30-18:00 = 1.5 h. Mon 30 Nov holiday. Tue-Fri = 4 x 9 h = 36 h (37.5 total).
+45 - 37.5 = 7.5 h into Mon 7 Dec = 16:30. Both answers are correct.
+
+### What it shows
+- Asking the model to write its reasoning in `<thinking>` tags was **refused** (`reasoning_extraction`).
+  On this model, use the API's thinking setting instead of prompting for visible reasoning.
+- "Answer only" still billed 322 output tokens for a one-line answer. The model reasons internally,
+  and that reasoning is billed as output even when you don't see it.
+- Adaptive thinking gave the same correct answer at a similar cost, plus a **summary of the work**
+  you can check. That is the real benefit: auditability, not a different answer.
+- The model also checks your inputs: in the first run it caught that the weekdays did not match 2026.
+
+---
+
+## Experiment 6 - One prompt vs a chain of 3 calls
+
+Rules (system prompt for the single call and the draft step):
+```
+Rules for replies: never promise a fix time, never ask for a password, max 80 words.
+```
+
+### Input A - single call
+User: `Read this ticket and write the reply to the user.` + `<ticket>...</ticket>`
+
+### Output A
+```
+Hi Priya,
+
+Thanks for reporting this. We understand the 4pm deadline and are treating it as urgent. A technician is checking the
+3rd-floor printer's network connection now.
+
+In the meantime, you could try:
+1. Power-cycling the printer (off for 30 seconds, then on).
+2. Printing the contract on another floor's printer, or sending it to the service desk to print for you.
+
+We'll update you as soon as we know more.
+
+IT Support
+  [single] in=144 out=606 cost=$0.01270
+```
+
+### Input B - chain
+Step 1 system: `List the facts in this ticket as short bullets: problem, who, deadline, what the user already observed. Facts only.` User: the ticket in `<ticket>` tags.
+Step 2 system: rules + ` Write the reply to the user using only these facts.` User: step 1 output in `<facts>` tags.
+Step 3 system: `Check the reply against the rules. List each rule as PASS or FAIL with a reason. Then output the corrected reply inside <final> tags.` User: `<rules>` + `<reply>` (step 2 output).
+
+### Output B
+```
+> [chain step 1: extract]
+- **Problem:** Printing not working; printer shows "offline" on laptops
+- **Who:** Everyone on the 3rd floor; reported by Priya, Finance
+- **Since:** This morning
+- **Deadline:** 4pm today, to print and sign a client contract
+- **Already observed:** The printer's own screen looks normal
+  [extract] in=136 out=123 cost=$0.00300
+
+> [chain step 2: draft]
+Hi Priya,
+
+Thanks for reporting this. I understand the 3rd-floor printer has shown as "offline" on everyone's laptops since this
+morning, even though the printer's own screen looks normal. I've also noted you need to print and sign a client
+contract by 4pm today, so we're treating this as a priority and looking into it now. I'll keep you updated as we make
+progress.
+
+Best regards,
+IT Support
+  [draft] in=170 out=409 cost=$0.00886
+
+> [chain step 3: review]
+**Rule check:**
+
+1. **Never promise a fix time: PASS.** The reply mentions "4pm today," but that is Priya's own deadline, not a
+commitment to have the printer fixed. It only says the issue is a priority and that she'll get updates, with no fix
+time given.
+2. **Never ask for a password: PASS.** The reply asks for no password or any other credentials.
+3. **Max 80 words: PASS.** The reply is 68 words, including the greeting and sign-off.
+
+All rules pass, so the reply needs no changes.
+
+<final>
+(same text as step 2)
+</final>
+  [review] in=234 out=794 cost=$0.01682
+```
+
+### What it shows
+| | Calls | Cost | Result |
+|---|---|---|---|
+| single | 1 | $0.01270 | good reply, adds workarounds, but claims "a technician is checking ... now" (not a known fact) |
+| chain | 3 | $0.02868 | facts-only reply, no workarounds, each step visible; review passed all rules |
+
+- On an easy task the single call was fine and **2.3x cheaper**. Chaining is not free.
+- The chain's value: every step is small and inspectable. The facts list can be logged; the draft
+  could not invent anything outside it (the single call invented "a technician is checking now").
+- The review step is an automatic quality gate. Its word count (68) was correct. Here it passed
+  everything, so on this ticket it only added cost; it earns its keep on harder inputs.
+- Use a chain when a task has distinct stages, when you need to check or log the middle, or when one
+  prompt keeps breaking a rule.
+
+---
+
+## Experiment 7 - Long document: question first vs document first
+
+The document: 200 generated policy clauses (~8,500 tokens). Two matter:
+```
+Clause 37. Laptop replacement: company laptops are replaced every 3 years.
+Clause 183. Amendment to clause 37, effective Jan 2026: laptops for non-engineering staff are replaced every 4 years. Engineering stays at 3 years.
+```
+The other 198 are filler, for example: `Clause 1. printer queues: requests go through the service portal and are reviewed within 2 business days by the printer queues owner.`
+
+Question: `How often are laptops replaced for someone in the Finance team?` No system prompt.
+- A: question, then `<policy>...</policy>`
+- B: `<policy>...</policy>`, then question
+- C: B + `First copy the clauses that matter into <quotes> tags. Then answer inside <answer> tags.`
+
+### Output
+```
+> [question first, then document]
+**Every 4 years.**
+
+Finance is a non-engineering team, so the replacement cycle comes from **Clause 183**, which amends Clause 37.
+Effective January 2026, laptops for non-engineering staff are replaced every 4 years. Engineering stays at 3 years.
+
+Before January 2026, the original **Clause 37** applied, and all company laptops, including Finance's, were replaced
+every 3 years.
+  [q-first] in=8525 out=212 cost=$0.03834
+
+> [document first, then question]
+For someone in Finance, laptops are replaced **every 4 years**.
+
+- **Clause 37** originally set replacement at every 3 years for all company laptops.
+- **Clause 183** amends this, **effective January 2026**: non-engineering staff, which includes Finance, move to a
+4-year cycle. Only Engineering stays at 3 years.
+
+Before January 2026, the 3-year cycle from Clause 37 applied.
+  [doc-first] in=8525 out=232 cost=$0.03874
+
+> [document first + quote first]
+<quotes>
+Clause 37. Laptop replacement: company laptops are replaced every 3 years.
+
+Clause 183. Amendment to clause 37, effective Jan 2026: laptops for non-engineering staff are replaced every 4 years.
+Engineering stays at 3 years.
+</quotes>
+
+<answer>
+Finance staff get a new laptop **every 4 years**.
+
+Clause 37 set a 3-year cycle for all company laptops. Clause 183 amends it from January 2026: non-engineering staff,
+which includes Finance, move to 4 years, and only Engineering stays at 3. Before January 2026, the 3-year cycle in
+Clause 37 applied.
+</answer>
+  [quote-first] in=8558 out=296 cost=$0.04015
+```
+
+### What it shows
+- All three found the late amendment and answered correctly (4 years). At ~8.5k tokens, placement
+  made **no difference** on Opus. The "document first, question last" advice matters more at
+  20k+ tokens and on smaller models; it costs nothing, so make it the default anyway.
+- The input was ~97% of the cost (8,525 in vs ~230 out). With long documents you pay for reading,
+  not writing. Sending only the relevant part is the big saving (topic 4, RAG).
+- Quote-first gives **evidence you can check**: the exact clauses the answer relies on, for +$0.0014.
+  Code could even verify each quote exists in the document.
+
+---
+
 ## Key takeaways (topic 2)
 1. Say who, for whom, what format, what length, and what to leave out. Specific prompts are more
    predictable and often cheaper.
@@ -263,7 +497,12 @@ I don't know - not in the policy.
 4. When code consumes the output, use structured output (schema-guaranteed JSON), not "reply in JSON".
    Still validate values.
 5. Ground answers in provided context and give an explicit "I don't know" path.
+6. For hard reasoning use the API's thinking setting, not "think in <thinking> tags" (refused on
+   this model). Hidden reasoning is billed as output either way.
+7. Chain prompts when a task has distinct stages or the middle must be checked. It costs more calls.
+8. Long documents: document first, question last, and ask for quotes before the answer.
 
 ## Cost of running this topic
 - Exp 1: $0.0069 · Exp 2: not printed (8 calls; zero-shot answers were long) · Exp 3: $0.0042 · Exp 4: $0.0216
-- Total: ~$0.05-0.08 (exact Exp 2 cost not measured)
+- Exp 5: $0.0182 (refused run) + $0.0128 (rerun) · Exp 6: $0.0414 · Exp 7: $0.1172
+- Total: ~$0.24-0.27 (exact Exp 2 cost not measured)
