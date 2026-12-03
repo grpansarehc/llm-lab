@@ -46,7 +46,7 @@ public class ToolUse {
             "KB-207 Outlook slow with large attachments: turn off cached mode for shared mailboxes.");
 
     // ---- Tool definitions sent to the model (name + description + JSON schema) ----
-    static Tool tool(String name, String description, String param, String paramDesc) {
+    public static Tool tool(String name, String description, String param, String paramDesc) {
         return Tool.builder()
                 .name(name)
                 .description(description)

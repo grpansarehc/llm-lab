@@ -18,9 +18,9 @@ Each `0N-*` folder holds that topic's `NOTES.md` (your Atlas evidence).
 |---|---|---|---|---|---|
 | 1 | LLM fundamentals | `01-fundamentals` | Nov 18 | +10 | [x] |
 | 2 | Prompt engineering (zero/few-shot, structured JSON) | `02-prompting` | Nov 21 | +15 | [x] |
-| 3 | Tool use / function calling (agent loop, 2-3 tools) | `03-tool-use` | Nov 25 | +15 | [ ] |
-| 4 | RAG basics (chunk, embed, retrieve, cite) | `04-rag` | Nov 29 | +15 | [ ] |
-| 5 | Evaluation & reliability (20-case eval, LLM judge) | `05-evals` | Dec 2 | +15 | [ ] |
-| 6 | Capstone: Ask AI in the Phase 2 project | `06-capstone` | Dec 6 | +30 | [ ] |
+| 3 | Tool use / function calling (agent loop, 2-3 tools) | `03-tool-use` | Nov 25 | +15 | [x] |
+| 4 | RAG basics (chunk, embed, retrieve, cite) | `04-rag` | Nov 29 | +15 | [x] |
+| 5 | Evaluation & reliability (20-case eval, LLM judge) | `05-evals` | Dec 2 | +15 | [x] |
+| 6 | Capstone: Ask AI in the Phase 2 project | `06-capstone` | Dec 6 | +30 | [x] |
 
 After each topic: commit, fill the folder's `NOTES.md`, then on Atlas **Update Progress** (log only the increase) plus **Add Evidence** (repo link + screenshot).
