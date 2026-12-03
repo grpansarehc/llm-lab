@@ -56,9 +56,9 @@ public class Rag {
     }
 
     // ---- 1. Chunk: split each doc into pieces of about N words, on sentence boundaries ----
-    record Chunk(String id, String text) {}
+    public record Chunk(String id, String text) {}
 
-    static List<Chunk> chunk(int maxWords) {
+    public static List<Chunk> chunk(int maxWords) {
         List<Chunk> out = new ArrayList<>();
         DOCS.forEach((doc, body) -> {
             int n = 1;
@@ -88,12 +88,12 @@ public class Rag {
                 .toList();
     }
 
-    static class Index {
-        final List<Chunk> chunks;
+    public static class Index {
+        public final List<Chunk> chunks;
         final Map<String, Double> idf = new HashMap<>();
         final List<Map<String, Double>> vecs = new ArrayList<>();
 
-        Index(List<Chunk> chunks) {
+        public Index(List<Chunk> chunks) {
             this.chunks = chunks;
             Map<String, Integer> df = new HashMap<>();
             chunks.forEach(c -> new HashSet<>(words(c.text())).forEach(w -> df.merge(w, 1, Integer::sum)));
@@ -108,7 +108,7 @@ public class Rag {
         }
 
         // ---- 3. Retrieve: top-k chunks by cosine similarity ----
-        List<Map.Entry<Chunk, Double>> search(String query, int k) {
+        public List<Map.Entry<Chunk, Double>> search(String query, int k) {
             Map<String, Double> q = embed(query);
             List<Map.Entry<Chunk, Double>> scored = new ArrayList<>();
             for (int i = 0; i < chunks.size(); i++) scored.add(Map.entry(chunks.get(i), cosine(q, vecs.get(i))));
@@ -126,7 +126,7 @@ public class Rag {
     }
 
     // ---- 4. Generate with citations ----
-    static final String SYSTEM = "You answer IT policy questions for employees. Use only the sources given. "
+    public static final String SYSTEM = "You answer IT policy questions for employees. Use only the sources given. "
             + "Cite every fact with the source id in square brackets, like [hardware-policy#1]. "
             + "If the sources do not contain the answer, say \"I can't find that in the policies.\" Do not guess. "
             + "Answer in at most 3 short sentences.";
